@@ -163,6 +163,36 @@ function accuracy(preds: { label: number }[], labels: number[]) {
     return preds.filter((p, i) => p.label === labels[i]).length / labels.length;
 }
 
+// ── Walk-forward evaluation ───────────────────────────────────────────────────
+// Retrain month by month; each fold is tested only on days not yet in the training set.
+
+const MONTH_BARS = 21;
+
+interface Fold { testStart: number; testEnd: number; size: number; accuracy: number; }
+
+function walkForwardEval(X: number[][], y: number[]) {
+    const minTrain = Math.max(60, Math.floor(X.length * 0.4));
+    const folds: Fold[] = [];
+    let correct = 0, total = 0;
+
+    for (let testStart = minTrain; testStart < X.length; testStart += MONTH_BARS) {
+        const testEnd = Math.min(testStart + MONTH_BARS, X.length);
+        const Xtr = X.slice(0, testStart), ytr = y.slice(0, testStart);
+        const Xte = X.slice(testStart, testEnd), yte = y.slice(testStart, testEnd);
+
+        const { Xtr: XtrN, Xte: XteN } = normalize(Xtr, Xte, null);
+        const { w, b } = trainLR(XtrN, ytr);
+        const preds = predictLR(XteN, w, b);
+
+        const foldCorrect = preds.filter((p, i) => p.label === yte[i]).length;
+        correct += foldCorrect;
+        total += yte.length;
+        folds.push({ testStart, testEnd, size: yte.length, accuracy: foldCorrect / yte.length });
+    }
+
+    return { folds, testAccuracy: total > 0 ? correct / total : 0, trainSamples: minTrain, testSamples: total };
+}
+
 // ── Rule-based directional accuracy (on test period) ─────────────────────────
 
 function ruleBasedAccuracy(
@@ -229,7 +259,7 @@ function ruleBasedAccuracy(
 
 export async function POST(req: NextRequest) {
     try {
-        const { symbol, strategy = 'SMA_CROSSOVER', parameters = {} } = await req.json();
+        const { symbol, strategy = 'SMA_CROSSOVER', parameters = {}, mode = 'holdout' } = await req.json();
         if (!symbol) return NextResponse.json({ message: 'symbol required' }, { status: 400 });
 
         const sym = symbol.toUpperCase();
@@ -256,11 +286,52 @@ export async function POST(req: NextRequest) {
         const { X, y } = buildFeatures(bars);
         if (X.length < 40) return NextResponse.json({ message: 'Not enough data for training' }, { status: 400 });
 
+        const curRaw = lastFeature(bars);
+
+        const featureOutput = (w: number[], b: number, curN: number[] | null) => {
+            const currentPred = curN ? predictLR([curN], w, b)[0] : null;
+            const absW = w.map(Math.abs);
+            const maxW = Math.max(...absW) || 1;
+            const importances = FEATURE_NAMES.map((name, i) => ({
+                name,
+                weight: w[i],
+                importance: absW[i] / maxW,
+            })).sort((a, b2) => Math.abs(b2.weight) - Math.abs(a.weight));
+            return { currentPred, importances };
+        };
+
+        if (mode === 'walkforward') {
+            const wf = walkForwardEval(X, y);
+
+            // Final model trained on every sample seen so far — used only for the current-day prediction.
+            const { Xtr: XtrFullN, cur: curFullN } = normalize(X, X, curRaw);
+            const { w: wFull, b: bFull } = trainLR(XtrFullN, y);
+            const trainAcc = accuracy(predictLR(XtrFullN, wFull, bFull), y);
+            const { currentPred, importances } = featureOutput(wFull, bFull, curFullN);
+
+            const testBarStartIdx = LOOKBACK + wf.trainSamples;
+            const ruleAcc = ruleBasedAccuracy(bars, strategy, parameters, testBarStartIdx);
+
+            return NextResponse.json({
+                symbol: sym,
+                strategy,
+                mode,
+                trainSamples: wf.trainSamples,
+                testSamples: wf.testSamples,
+                trainAccuracy: trainAcc,
+                testAccuracy: wf.testAccuracy,
+                ruleBasedAccuracy: ruleAcc,
+                mlEdge: wf.testAccuracy - ruleAcc,
+                currentPrediction: currentPred,
+                importances,
+                folds: wf.folds,
+            });
+        }
+
         const splitIdx = Math.floor(X.length * 0.8);
         const Xtr = X.slice(0, splitIdx), ytr = y.slice(0, splitIdx);
         const Xte = X.slice(splitIdx), yte = y.slice(splitIdx);
 
-        const curRaw = lastFeature(bars);
         const { Xtr: XtrN, Xte: XteN, cur: curN } = normalize(Xtr, Xte, curRaw);
 
         const { w, b } = trainLR(XtrN, ytr);
@@ -268,25 +339,16 @@ export async function POST(req: NextRequest) {
         const trainAcc = accuracy(predictLR(XtrN, w, b), ytr);
         const testPreds = predictLR(XteN, w, b);
         const testAcc = accuracy(testPreds, yte);
-
-        const currentPred = curN ? predictLR([curN], w, b)[0] : null;
+        const { currentPred, importances } = featureOutput(w, b, curN);
 
         // Rule-based accuracy on same test bars
         const testBarStartIdx = LOOKBACK + splitIdx;
         const ruleAcc = ruleBasedAccuracy(bars, strategy, parameters, testBarStartIdx);
 
-        // Feature importances (abs weight, normalized)
-        const absW = w.map(Math.abs);
-        const maxW = Math.max(...absW) || 1;
-        const importances = FEATURE_NAMES.map((name, i) => ({
-            name,
-            weight: w[i],
-            importance: absW[i] / maxW,
-        })).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
-
         return NextResponse.json({
             symbol: sym,
             strategy,
+            mode,
             trainSamples: Xtr.length,
             testSamples: Xte.length,
             trainAccuracy: trainAcc,
