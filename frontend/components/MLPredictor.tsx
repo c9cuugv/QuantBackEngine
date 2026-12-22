@@ -4,10 +4,14 @@ import { useState, useEffect, useCallback } from 'react';
 import { Brain, TrendingUp, TrendingDown, Loader2, RefreshCw } from 'lucide-react';
 
 interface Importance { name: string; weight: number; importance: number; }
+interface Fold { testStart: number; testEnd: number; size: number; accuracy: number; }
+
+type Mode = 'holdout' | 'walkforward';
 
 interface MLResult {
     symbol: string;
     strategy: string;
+    mode: Mode;
     trainSamples: number;
     testSamples: number;
     trainAccuracy: number;
@@ -16,6 +20,7 @@ interface MLResult {
     mlEdge: number;
     currentPrediction: { prob: number; label: number } | null;
     importances: Importance[];
+    folds?: Fold[];
 }
 
 interface Props {
@@ -31,6 +36,7 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
     const [result, setResult] = useState<MLResult | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [mode, setMode] = useState<Mode>('holdout');
 
     const run = useCallback(async () => {
         setLoading(true);
@@ -39,7 +45,7 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
             const res = await fetch('/api/v1/ml/predict', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ symbol, strategy, parameters }),
+                body: JSON.stringify({ symbol, strategy, parameters, mode }),
             });
             if (!res.ok) { const d = await res.json(); throw new Error(d.message); }
             setResult(await res.json());
@@ -48,7 +54,7 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
         } finally {
             setLoading(false);
         }
-    }, [symbol, strategy, parameters]);
+    }, [symbol, strategy, parameters, mode]);
 
     // Auto-run when symbol/strategy changes
     useEffect(() => { run(); }, [run]);
@@ -65,9 +71,25 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
                     <h2 className="text-lg font-semibold">ML Predictor</h2>
                     <span className="text-xs text-gray-500 bg-dark-700 px-2 py-0.5 rounded-full">logistic regression</span>
                 </div>
-                <button onClick={run} disabled={loading} className="text-gray-500 hover:text-white transition-colors">
-                    <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-                </button>
+                <div className="flex items-center gap-3">
+                    <div className="flex rounded-full bg-dark-700 p-0.5 text-xs">
+                        {(['holdout', 'walkforward'] as Mode[]).map(m => (
+                            <button
+                                key={m}
+                                onClick={() => setMode(m)}
+                                disabled={loading}
+                                className={`px-3 py-1 rounded-full transition-colors ${
+                                    mode === m ? 'bg-accent-primary text-white' : 'text-gray-400 hover:text-white'
+                                }`}
+                            >
+                                {m === 'holdout' ? 'Holdout' : 'Walk-Forward'}
+                            </button>
+                        ))}
+                    </div>
+                    <button onClick={run} disabled={loading} className="text-gray-500 hover:text-white transition-colors">
+                        <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                    </button>
+                </div>
             </div>
 
             {loading && !result ? (
@@ -117,7 +139,10 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
                         <div className="bg-dark-700 rounded-xl p-4">
                             <p className="text-xs text-gray-500 mb-1">ML Test Accuracy</p>
                             <p className="text-2xl font-bold text-white">{pct(result.testAccuracy)}</p>
-                            <p className="text-xs text-gray-600 mt-1">{result.testSamples} test days</p>
+                            <p className="text-xs text-gray-600 mt-1">
+                                {result.testSamples} test days
+                                {result.mode === 'walkforward' && result.folds ? ` · ${result.folds.length} monthly retrains` : ''}
+                            </p>
                         </div>
                         <div className="bg-dark-700 rounded-xl p-4">
                             <p className="text-xs text-gray-500 mb-1">{strategyName} Accuracy</p>
