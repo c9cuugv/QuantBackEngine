@@ -163,6 +163,12 @@ function accuracy(preds: { label: number }[], labels: number[]) {
     return preds.filter((p, i) => p.label === labels[i]).length / labels.length;
 }
 
+// Accuracy of always predicting "up" on the same test days. Stocks rise on a bit
+// over half of trading days, so the model has to beat this number to show skill.
+function alwaysUpAccuracy(labels: number[]) {
+    return labels.length > 0 ? labels.filter(l => l === 1).length / labels.length : 0;
+}
+
 // ── Walk-forward evaluation ───────────────────────────────────────────────────
 // Retrain month by month; each fold is tested only on days not yet in the training set.
 
@@ -311,6 +317,7 @@ export async function POST(req: NextRequest) {
 
             const testBarStartIdx = LOOKBACK + wf.trainSamples;
             const ruleAcc = ruleBasedAccuracy(bars, strategy, parameters, testBarStartIdx);
+            const upAcc = alwaysUpAccuracy(y.slice(wf.trainSamples));
 
             return NextResponse.json({
                 symbol: sym,
@@ -322,6 +329,8 @@ export async function POST(req: NextRequest) {
                 testAccuracy: wf.testAccuracy,
                 ruleBasedAccuracy: ruleAcc,
                 mlEdge: wf.testAccuracy - ruleAcc,
+                alwaysUpAccuracy: upAcc,
+                edgeVsAlwaysUp: wf.testAccuracy - upAcc,
                 currentPrediction: currentPred,
                 importances,
                 folds: wf.folds,
@@ -344,6 +353,7 @@ export async function POST(req: NextRequest) {
         // Rule-based accuracy on same test bars
         const testBarStartIdx = LOOKBACK + splitIdx;
         const ruleAcc = ruleBasedAccuracy(bars, strategy, parameters, testBarStartIdx);
+        const upAcc = alwaysUpAccuracy(yte);
 
         return NextResponse.json({
             symbol: sym,
@@ -355,6 +365,8 @@ export async function POST(req: NextRequest) {
             testAccuracy: testAcc,
             ruleBasedAccuracy: ruleAcc,
             mlEdge: testAcc - ruleAcc,
+            alwaysUpAccuracy: upAcc,
+            edgeVsAlwaysUp: testAcc - upAcc,
             currentPrediction: currentPred,
             importances,
         });
