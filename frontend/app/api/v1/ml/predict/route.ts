@@ -333,7 +333,11 @@ export async function POST(req: NextRequest) {
                 edgeVsAlwaysUp: wf.testAccuracy - upAcc,
                 currentPrediction: currentPred,
                 importances,
-                folds: wf.folds,
+                folds: wf.folds.map(f => {
+                    // Feature rows start LOOKBACK bars in, so this is the first test day's month.
+                    const bar = bars[Math.min(LOOKBACK + f.testStart, bars.length - 1)];
+                    return { ...f, month: bar ? new Date(bar.time * 1000).toISOString().slice(0, 7) : null };
+                }),
             });
         }
 
