@@ -18,6 +18,8 @@ interface MLResult {
     testAccuracy: number;
     ruleBasedAccuracy: number;
     mlEdge: number;
+    alwaysUpAccuracy: number;
+    edgeVsAlwaysUp: number;
     currentPrediction: { prob: number; label: number } | null;
     importances: Importance[];
     folds?: Fold[];
@@ -142,6 +144,12 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
                             <p className="text-xs text-gray-600 mt-1">
                                 {result.testSamples} test days
                                 {result.mode === 'walkforward' && result.folds ? ` · ${result.folds.length} monthly retrains` : ''}
+                            </p>
+                            <p className="text-xs text-gray-500 mt-1" title="Accuracy of always predicting up on the same test days">
+                                Always up: {pct(result.alwaysUpAccuracy)} ·{' '}
+                                <span className={result.edgeVsAlwaysUp > 0 ? 'text-accent-success' : 'text-accent-danger'}>
+                                    {result.edgeVsAlwaysUp > 0 ? 'beats it by ' : 'trails it by '}{pct(Math.abs(result.edgeVsAlwaysUp))}
+                                </span>
                             </p>
                         </div>
                         <div className="bg-dark-700 rounded-xl p-4">
