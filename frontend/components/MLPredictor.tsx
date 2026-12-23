@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Brain, TrendingUp, TrendingDown, Loader2, RefreshCw } from 'lucide-react';
 
 interface Importance { name: string; weight: number; importance: number; }
-interface Fold { testStart: number; testEnd: number; size: number; accuracy: number; }
+interface Fold { testStart: number; testEnd: number; size: number; accuracy: number; month?: string | null; }
 
 type Mode = 'holdout' | 'walkforward';
 
@@ -33,6 +33,9 @@ interface Props {
 }
 
 function pct(n: number) { return (n * 100).toFixed(1) + '%'; }
+
+// Bar height for a monthly accuracy, scaled to the 30%-70% band so small differences show.
+function foldHeight(acc: number) { return Math.max(4, Math.min(100, ((acc - 0.3) / 0.4) * 100)); }
 
 export default function MLPredictor({ symbol, strategy, parameters, strategyName }: Props) {
     const [result, setResult] = useState<MLResult | null>(null);
@@ -182,6 +185,33 @@ export default function MLPredictor({ symbol, strategy, parameters, strategyName
                         <span>·</span>
                         <span>Trained on {result.trainSamples} samples</span>
                     </div>
+
+                    {/* Walk-forward: accuracy for each monthly retrain */}
+                    {result.mode === 'walkforward' && result.folds && result.folds.length > 0 && (
+                        <div className="mb-6">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-3">Accuracy by Month</p>
+                            <div className="relative h-24 flex items-end gap-1">
+                                <div
+                                    className="absolute left-0 right-0 border-t border-dashed border-gray-600"
+                                    style={{ bottom: `${foldHeight(0.5)}%` }}
+                                    title="50% (coin flip)"
+                                />
+                                {result.folds.map((f, i) => (
+                                    <div
+                                        key={f.testStart}
+                                        className={`flex-1 rounded-t ${f.accuracy >= 0.5 ? 'bg-accent-success/70' : 'bg-accent-danger/70'}`}
+                                        style={{ height: `${foldHeight(f.accuracy)}%` }}
+                                        title={`${f.month ?? `Month ${i + 1}`}: ${pct(f.accuracy)} over ${f.size} days`}
+                                    />
+                                ))}
+                            </div>
+                            <div className="flex justify-between text-xs text-gray-600 mt-1">
+                                <span>{result.folds[0].month ?? 'first month'}</span>
+                                <span>dashed line = 50%</span>
+                                <span>{result.folds[result.folds.length - 1].month ?? 'latest month'}</span>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Feature importances */}
                     <p className="text-xs text-gray-500 uppercase tracking-wider mb-3">Feature Importances</p>
